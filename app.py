@@ -1,178 +1,259 @@
 import streamlit as st
 import pandas as pd
-from utils.io import load_data
-from utils.prep import make_tables
-from sections.intro import show_intro
-from sections.overview import show_overview
-from sections.deep_dives import show_deep_dives
-from sections.conclusions import show_conclusions
-from utils.lang import get_text  # 导入语言工具函数
+import sys
+import os
+import importlib.util
 
 # 页面配置
 st.set_page_config(
-    page_title=get_text("app_title"),  # 动态标题（支持双语）
+    page_title="Movie Review Sentiment Analysis Dashboard",
+    page_icon="🎬",
     layout="wide",
-    page_icon="🎮",
     initial_sidebar_state="expanded"
 )
 
-# 初始化会话状态（语言默认中文，避免首次加载报错）
-if "lang" not in st.session_state:
-    st.session_state["lang"] = "zh"
-if "selected_decade" not in st.session_state:
-    st.session_state["selected_decade"] = ["1990", "2000", "2010"]
-if "data_quality" not in st.session_state:
-    st.session_state["data_quality"] = {}
-if "df_clean" not in st.session_state:
-    st.session_state["df_clean"] = pd.DataFrame()
+# 将当前目录添加到Python路径
+sys.path.append(os.path.dirname(__file__))
 
-# 全局样式美化（包含卡片、标题、KPI、筛选器样式）
+def import_module(module_name, file_path):
+    """动态导入模块"""
+    try:
+        spec = importlib.util.spec_from_file_location(module_name, file_path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[module_name] = module
+        spec.loader.exec_module(module)
+        return module
+    except Exception as e:
+        st.error(f"导入模块 {module_name} 时出错: {e}")
+        return None
+
+# 尝试直接导入
+try:
+    from sections.introduction import render as introduction_render
+    from sections.data_overview import render as data_overview_render
+    from sections.sentiment_analysis import render as sentiment_analysis_render
+    from sections.temporal_analysis import render as temporal_analysis_render
+    from sections.conclusions import render as conclusions_render
+    
+    print("✅ 直接导入成功")
+    
+except ImportError as e:
+    print(f"⚠️ 直接导入失败: {e}，尝试动态导入...")
+    
+    # 动态导入各个模块 - 修复文件路径
+    introduction = import_module('introduction', 'sections/introduction.py')
+    data_overview = import_module('data_overview', 'sections/data_overview.py')
+    sentiment_analysis = import_module('sentiment_analysis', 'sections/sentiment_analysis.py')
+    temporal_analysis = import_module('temporal_analysis', 'sections/temporal_analysis.py')
+    conclusions = import_module('conclusions', 'sections/conclusions.py')
+    
+    # 创建别名
+    if introduction and hasattr(introduction, 'render'):
+        introduction_render = introduction.render
+        print("✅ 动态导入 introduction 成功")
+    else:
+        st.error("无法导入 introduction 模块")
+        introduction_render = lambda df: st.error("Introduction module unavailable")
+    
+    if data_overview and hasattr(data_overview, 'render'):
+        data_overview_render = data_overview.render
+        print("✅ 动态导入 data_overview 成功")
+    else:
+        st.error("无法导入 data_overview 模块")
+        data_overview_render = lambda df: st.error("Data Overview module unavailable")
+    
+    if sentiment_analysis and hasattr(sentiment_analysis, 'render'):
+        sentiment_analysis_render = sentiment_analysis.render
+        print("✅ 动态导入 sentiment_analysis 成功")
+    else:
+        st.error("无法导入 sentiment_analysis 模块")
+        sentiment_analysis_render = lambda df, threshold: st.error("Sentiment Analysis module unavailable")
+    
+    if temporal_analysis and hasattr(temporal_analysis, 'render'):
+        temporal_analysis_render = temporal_analysis.render
+        print("✅ 动态导入 temporal_analysis 成功")
+    else:
+        st.error("无法导入 temporal_analysis 模块")
+        temporal_analysis_render = lambda df: st.error("Temporal Analysis module unavailable")
+    
+    if conclusions and hasattr(conclusions, 'render'):
+        conclusions_render = conclusions.render
+        print("✅ 动态导入 conclusions 成功")
+    else:
+        st.error("无法导入 conclusions 模块")
+        conclusions_render = lambda df: st.error("Conclusions module unavailable")
+
+# 尝试导入工具函数
+try:
+    from utils.data_loader import load_and_process_data
+    from utils.data_processor import perform_sentiment_analysis
+    print("✅ 导入工具函数成功")
+except ImportError as e:
+    print(f"⚠️ 导入工具函数失败: {e}")
+    
+    # 创建备用的数据加载函数
+    def load_and_process_data(sample_size=None):
+        st.error("数据加载模块不可用")
+        return None
+    
+    def perform_sentiment_analysis(df, threshold=0.6):
+        st.error("情感分析模块不可用")
+        return df
+
+# 自定义CSS
 st.markdown("""
-    <style>
-        /* 卡片样式 */
-        .card {
-            background-color: #f8f9fa;
-            border-radius: 10px;
-            padding: 15px;
-            margin-bottom: 20px;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
-        }
-        /* 标题样式 */
-        .section-title {
-            color: #2c3e50;
-            font-size: 1.5rem;
-            font-weight: 600;
-            margin-bottom: 20px;
-            display: flex;
-            align-items: center;
-        }
-        .section-title svg {
-            margin-right: 10px;
-        }
-        /* KPI指标卡片 */
-        .kpi-card {
-            background-color: white;
-            border-radius: 8px;
-            padding: 18px;
-            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
-            border-left: 4px solid;
-        }
-        /* 筛选器样式 */
-        .filter-container {
-            background-color: #f1f5f9;
-            border-radius: 8px;
-            padding: 15px;
-            margin-bottom: 15px;
-        }
-        /* 语言切换按钮样式 */
-        .lang-btn-group {
-            display: flex;
-            justify-content: center;
-            gap: 10px;
-            margin-bottom: 15px;
-        }
-        .stButton>button {
-            border-radius: 20px !important;
-            padding: 8px 20px !important;
-        }
-        /* 表格样式优化 */
-        .stDataFrame {
-            border-radius: 8px;
-            overflow: hidden;
-        }
-        /* 联系信息样式 */
-        .contact-info {
-            margin: 15px 0;
-            text-align: center;
-            line-height: 1.6;
-        }
-    </style>
+<style>
+    .main-header {
+        font-size: 2.5rem;
+        font-weight: bold;
+        color: #1f77b4;
+        text-align: center;
+        margin-bottom: 2rem;
+    }
+    .metric-card {
+        background-color: #f0f2f6;
+        padding: 1rem;
+        border-radius: 10px;
+        border-left: 4px solid #1f77b4;
+    }
+</style>
 """, unsafe_allow_html=True)
 
-# 加载数据（核心修复：正确获取 make_tables 返回的字典数据）
-df_raw = load_data()
-tables = make_tables(df_raw)  # make_tables 返回字典，而非列表/元组
-# 缓存关键数据到会话状态
-st.session_state["data_quality"] = tables["data_quality"]
-st.session_state["df_clean"] = tables["df_clean"]  # 通过键名获取清洗后的数据集（修复 KeyError: 0）
+def main():
+    # 标题
+    st.markdown('<div class="main-header">🎬 Movie Review Sentiment Analysis Dashboard</div>', unsafe_allow_html=True)
+    
+    # 侧边栏
+    with st.sidebar:
+        # 添加个人信息区域
+        st.markdown("---")  # 添加分隔线
+        st.subheader("Contact Information")
+        
+        # 显示个人信息
+        st.markdown("""
+        - **Name**: Qin Yalun
+        - **Email**: yalun.qin@efrei.net
+        """)
+        
+        # 显示教授信息
+        st.markdown("""
+        - **Professor**: Mano Joseph Mathew
+        - **Email**: mano.mathew@efrei.fr
+        """)
+        
+        st.markdown("---")  # 添加分隔线
+        st.header("🔧 Analysis Controls")
+        
+        # 数据加载选项
+        st.subheader("Data Settings")
+        sample_size = st.slider(
+            "Sample Size (0=all data)", 
+            min_value=0, 
+            max_value=10000, 
+            value=2000,
+            step=500,
+            help="Limit data size to improve processing speed"
+        )
+        
+        # 情感分析设置
+        st.subheader("Sentiment Analysis Settings")
+        sentiment_threshold = st.slider(
+            "Sentiment Threshold", 
+            min_value=0.1, 
+            max_value=0.9, 
+            value=0.6,
+            step=0.1,
+            help="Adjust sensitivity of sentiment classification"
+        )
+        
+        # 时间范围筛选
+        st.subheader("Time Range")
+        use_time_filter = st.checkbox("Enable Time Filter", value=False)
+    
+    # 加载数据
+    with st.spinner("🚀 Loading and analyzing data..."):
+        df = load_and_process_data(sample_size if sample_size > 0 else None)
+        
+        if df is not None:
+            # 执行情感分析
+            df_with_sentiment = perform_sentiment_analysis(df, sentiment_threshold)
+            
+            # 应用时间筛选
+            if use_time_filter and 'date' in df_with_sentiment.columns:
+                min_date = pd.to_datetime(df_with_sentiment['date']).min().date()
+                max_date = pd.to_datetime(df_with_sentiment['date']).max().date()
+                selected_dates = st.sidebar.date_input(
+                    "Select Date Range",
+                    value=(min_date, max_date),
+                    min_value=min_date,
+                    max_value=max_date
+                )
+                if len(selected_dates) == 2:
+                    start_date, end_date = selected_dates
+                    df_with_sentiment = df_with_sentiment[
+                        (pd.to_datetime(df_with_sentiment['date']).dt.date >= start_date) &
+                        (pd.to_datetime(df_with_sentiment['date']).dt.date <= end_date)
+                    ]
+        else:
+            st.error("Failed to load data. Please check data files.")
+            # 创建示例数据用于演示
+            st.info("Using sample data for demonstration...")
+            df_with_sentiment = create_sample_data()
+    
+    # 主内容区域
+    tab1, tab2, tab3, tab4, tab5 = st.tabs([
+        "📊 Project Introduction", 
+        "🔍 Data Overview", 
+        "😊 Sentiment Analysis", 
+        "📈 Temporal Trends", 
+        "💡 Conclusions & Insights"
+    ])
+    
+    with tab1:
+        introduction_render(df_with_sentiment)
+    
+    with tab2:
+        data_overview_render(df_with_sentiment)
+    
+    with tab3:
+        sentiment_analysis_render(df_with_sentiment, sentiment_threshold)
+    
+    with tab4:
+        temporal_analysis_render(df_with_sentiment)
+    
+    with tab5:
+        conclusions_render(df_with_sentiment)
 
-# 侧边栏配置（包含logo、联系信息、语言切换、导航、全局筛选）
-with st.sidebar:
-    # 新增：添加logo和联系信息（放在最上方）
-    col_logo1, col_logo2 = st.columns(2)
-    with col_logo1:
-        st.image("assets/logo1.png", width=100)  # 替换为实际logo1路径（如"assets/logo1.png"）
-    with col_logo2:
-        st.image("assets/logo2.png", width=100)  # 替换为实际logo2路径（如"assets/logo2.png"）
+def create_sample_data():
+    """创建示例数据用于演示"""
+    import numpy as np
+    from datetime import datetime, timedelta
     
-    # 个人和教授信息
-    st.markdown("""
-    <div class="contact-info">
-        <p><strong>王瑞庆</strong><br>ruiqing.wang@efrei.net</p>
-        <p><strong>Mano Joseph Mathew</strong><br>mano.mathew@efrei.fr</p>
-    </div>
-    <hr style="margin: 10px 0;">
-    """, unsafe_allow_html=True)
+    # 创建示例数据
+    np.random.seed(42)
+    n_samples = 1000
     
-    # 语言切换按钮组（中文/English）
-    st.markdown("<div class='lang-btn-group'>", unsafe_allow_html=True)
-    col_zh, col_en = st.columns(2)
-    with col_zh:
-        if st.button("中文", key="btn_zh", type="primary" if st.session_state["lang"] == "zh" else "secondary"):
-            st.session_state["lang"] = "zh"
-            st.rerun()  # 重新运行确保所有文本同步切换
-    with col_en:
-        if st.button("English", key="btn_en", type="primary" if st.session_state["lang"] == "en" else "secondary"):
-            st.session_state["lang"] = "en"
-            st.rerun()
-    st.markdown("</div>", unsafe_allow_html=True)
+    data = {
+        'userId': range(1, n_samples + 1),
+        'movieId': [0] * n_samples,
+        'rating': np.random.choice([1, 2, 3, 4, 5], n_samples, p=[0.1, 0.15, 0.2, 0.3, 0.25]),
+        'timestamp': [int((datetime(2023, 1, 1) + timedelta(days=i % 30)).timestamp()) for i in range(n_samples)],
+        'comment': [f"Comment example {i+1}" for i in range(n_samples)],
+        'like': np.random.randint(0, 200, n_samples)
+    }
     
-    # 侧边栏标题（双语动态切换）
-    st.markdown(f"<h1 style='text-align: center; color: #2c3e50; margin-bottom: 20px;'>{get_text('sidebar_title')}</h1>", unsafe_allow_html=True)
-    st.markdown("---")
+    df = pd.DataFrame(data)
     
-    # 导航菜单（双语选项）
-    menu_option = st.selectbox(
-        get_text("menu_option"),
-        [get_text("module_intro"), get_text("module_overview"), get_text("module_deep_dive"), get_text("module_conclusion")],
-        index=1  # 默认选中"核心指标概览"
-    )
+    # 添加日期列
+    df['date'] = pd.to_datetime(df['timestamp'], unit='s')
     
-    st.markdown("---")
-    # 全局筛选器容器
-    st.markdown(f"<div class='filter-container'><h4>{get_text('global_filter')}</h4></div>", unsafe_allow_html=True)
+    # 添加模拟的情感分析结果
+    df['sentiment_score'] = np.random.beta(2, 2, n_samples)
+    df['sentiment'] = pd.cut(df['sentiment_score'], 
+                           bins=[0, 0.4, 0.6, 1], 
+                           labels=['negative', 'neutral', 'positive'])
     
-    # 年代筛选（双语支持）
-    decades = ["1980", "1990", "2000", "2010", get_text("Unknown")]
-    selected_decade = st.multiselect(
-        get_text("select_decade"),
-        options=decades,
-        default=["1990", "2000", "2010"],
-        help=get_text("decade_help")
-    )
-    st.session_state["selected_decade"] = selected_decade  # 同步到会话状态
-    
-    st.markdown("---")
-    # 项目信息（双语动态切换）
-    st.info(f"""
-    {get_text('project_info')}：
-    - {get_text('data_source')}
-    - {get_text('total_records')}
-    - {get_text('time_range')}
-    - {get_text('analysis_dimensions')}
-    """)
+    return df
 
-# 主内容区标题和说明（双语支持）
-st.markdown(f"<h1 style='color: #2c3e50; margin-bottom: 10px;'>{get_text('app_title')}</h1>", unsafe_allow_html=True)
-st.caption(get_text("unit_note"))
-st.markdown("---")
-
-# 导航逻辑（根据选中的菜单选项显示对应模块）
-if menu_option == get_text("module_intro"):
-    show_intro()
-elif menu_option == get_text("module_overview"):
-    show_overview(tables)
-elif menu_option == get_text("module_deep_dive"):
-    show_deep_dives(tables)
-elif menu_option == get_text("module_conclusion"):
-    show_conclusions()
+if __name__ == "__main__":
+    main()
